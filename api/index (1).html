@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>USHC Smart Health Card</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800;900&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#F8FAFC;color:#0F172A;font:16px/1.5 Inter,sans-serif}
+main{max-width:480px;margin:auto;padding:14px}h1{color:#0284C7}h2{font-size:18px;margin:0 0 8px}small{color:#64748B}
+section{background:#fff;border:1px solid #E2E8F0;border-radius:16px;padding:16px;margin:14px 0}
+input,select,textarea,button,.call{font:inherit;width:100%;min-height:48px;margin:6px 0;padding:10px;border:1px solid #E2E8F0;border-radius:10px}
+button{background:#1D4ED8;color:#fff;font-weight:600;cursor:pointer}button:disabled{opacity:.5}
+.er{background:#0B0F19;color:#fff;padding:14px;border-radius:16px;font-size:19px}.er section{background:#111827;border-color:#374151}.er small{color:#cbd5e1}.er h2.name{font-size:28px}
+.red{background:#DC2626;color:#fff;font-weight:800;padding:12px;border-radius:10px}
+.amber{background:#FACC15;color:#422006;font-weight:800;padding:12px;border-radius:10px}
+.blood{font-size:36px;font-weight:900;text-align:center}
+.call{display:block;text-align:center;background:#16A34A;color:#fff;border:0;font-weight:800;text-decoration:none;padding:16px}
+a{color:#0284C7}#toast{position:fixed;bottom:16px;left:16px;right:16px;max-width:448px;margin:auto;background:#0D9488;color:#fff;padding:14px;border-radius:10px;text-align:center}#toast:empty{display:none}
+</style>
+</head>
+<body>
+<main><h1>✚ USHC</h1><div id="app">Loading…</div></main>
+<div id="toast" role="status"></div>
+<script>
+// Paste your two values from Supabase. Never paste the secret / service_role key here.
+const URL_="PASTE_PROJECT_URL", KEY="PASTE_PUBLISHABLE_KEY";
+const db=supabase.createClient(URL_,KEY);
+const card=new URLSearchParams(location.search).get("card")||"";
+const E=s=>String(s??"").replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const box=(t,h)=>`<section><h2>${t}</h2>${h}</section>`;
+const inp=(n,l,v="",x="required")=>`<label>${l}<input name="${n}" value="${E(v)}" ${x}></label>`;
+const medList=m=>m.map(x=>`<p><b>${E(x.name)}</b> ${E(x.dosage)}<br><small>${E(x.source)}</small></p>`).join("")||"None recorded";
+const out=`<button onclick="logout()">Log out</button>`;
+let me,role,pid,current=[],busy=false,timer;
+const say=t=>{toast.textContent=t;clearTimeout(timer);timer=setTimeout(()=>toast.textContent="",3000)};
+const age=d=>d?Math.floor((Date.now()-new Date(d))/31557600000):"?";
+async function once(job){if(busy)return;busy=true;document.querySelectorAll("button").forEach(b=>b.disabled=true);try{await job()}finally{busy=false;document.querySelectorAll("button").forEach(b=>b.disabled=false)}}
+const ok=r=>{if(r.error){alert(r.error.message);throw r.error}return r.data};
+const form=e=>{e.preventDefault();return Object.fromEntries(new FormData(e.target))};
+
+async function start(){
+  me=(await db.auth.getSession()).data.session?.user;
+  if(!me) return app.innerHTML=box("Log in",`<form onsubmit="login(event)">${inp("email","Email","",'type="email" required')}${inp("password","Password (6+ characters)","",'type="password" required minlength="6"')}<button name="b">Log in</button></form><button onclick="signup()">Create patient account</button>`);
+  role=ok(await db.from("profiles").select("role").single()).role;
+  if(role=="patient") return show(me.id);
+  app.innerHTML=out+box(role=="doctor"?"Open patient":"Emergency access",`<form onsubmit="open_(event)">${inp("code","Card code",card)}${role=="doctor"?`<button name="mode" value="doc">Open record</button>`:""}<button class="red">Break glass (logged)</button></form>`)+`<div id="view"></div>`;
+}
+async function login(e){e.preventDefault();const f=new FormData(e.target);ok(await db.auth.signInWithPassword(Object.fromEntries(f)));start()}
+async function signup(){const f=document.querySelector("form");if(!f.reportValidity())return;const d=ok(await db.auth.signUp(Object.fromEntries(new FormData(f))));if(!d.session)return alert("Account created, but it needs email confirmation before you can log in.");start()}
+async function logout(){await db.auth.signOut();location.reload()}
+
+async function open_(e){
+  e.preventDefault();const code=e.target.code.value.trim();
+  if(e.submitter?.value=="doc") return show(ok(await db.from("patients").select("id").eq("card",code).single()).id);
+  const d=ok(await db.rpc("break_glass",{code})),p=d.patient;
+  view.innerHTML=`<div class="er"><div class="red">EMERGENCY ACCESS LOGGED</div><h2 class="name">${E(p.name)}</h2><p>${age(p.dob)} years · ${E(p.sex||"Sex not recorded")} · Born ${E(p.dob)}</p><div class="red blood">BLOOD ${E(p.blood)}</div>${d.alerts.map(a=>`<p class="${a.kind=="Allergy"?"red":"amber"}">${E(a.kind)}: ${E(a.name)}</p>`).join("")}${box("Current medicines",medList(d.meds))}${box("Emergency contact",`<p>${E(p.contact_name)}<br>${E(p.contact_phone)}</p><a class="call" href="tel:${E(p.contact_phone)}">📞 Call now</a>`)}</div>`;
+}
+
+async function show(id){
+  pid=id;const own=role=="patient";
+  const get=t=>db.from(t).select("*").eq("patient_id",id).order("id",{ascending:false}).then(ok);
+  const [p,meds,visits,alerts]=await Promise.all([db.from("patients").select("*").eq("id",id).single().then(ok),get("meds"),get("visits"),get("alerts")]);
+  current=meds;
+  const files=ok(await db.storage.from("docs").list(id));
+  const addMed=box(own?"Add medicine":"Prescribe",`<form onsubmit="med(event)">${inp("name","Medicine")}${inp("dosage","Dosage and duration")}<button>Add medicine</button></form>`);
+  let h=box(E(p.name)||"New patient",`${age(p.dob)} years · ${E(p.sex||"Sex not recorded")}<br>Blood group <b>${E(p.blood)}</b><p>Card code <b>${E(p.card)}</b></p>${alerts.map(a=>`<p class="red">${E(a.kind)}: ${E(a.name)}</p>`).join("")}`)+
+    box("Medicines",medList(meds))+addMed+
+    box("Visits",visits.map(v=>`<p><b>${E(v.date)} · ${E(v.place)}</b><br>${E(own?v.summary||v.notes:v.notes)}</p>`).join("")||"No visits yet")+
+    box("Documents",files.map(f=>`<p><a href="#" data-f="${E(f.name)}" onclick="openFile(event)">${E(f.name)}</a></p>`).join("")+(own?`<input type="file" onchange="upload(this)">`:""));
+  if(own) h=out+h+box("My details",`<form onsubmit="details(event)">${inp("name","Full name",p.name)}${inp("dob","Date of birth",p.dob,'type="date" required')}<label>Sex<select name="sex" required><option value="">Choose</option>${["Female","Male","Other"].map(x=>`<option ${p.sex==x?"selected":""}>${x}</option>`).join("")}</select></label>${inp("phone","Phone",p.phone)}${inp("contact_name","Emergency contact",p.contact_name)}${inp("contact_phone","Contact phone",p.contact_phone)}<button>Save changes</button></form>`);
+  else h+=box("New visit",`<form onsubmit="visit(event)">${inp("place","Hospital or clinic")}<label>Clinical notes<textarea name="notes" required></textarea></label><button type="button" onclick="draft(this.form)">Draft AI summary</button><label>Patient summary (check before saving)<textarea name="summary"></textarea></label><button>Save visit</button></form>`)+
+    box("Safety information",`<form onsubmit="alertAdd(event)"><select name="kind"><option>Allergy<option>Condition</select>${inp("name","Name")}<button>Add alert</button></form><form onsubmit="blood(event)"><select name="b">${["O+","O-","A+","A-","B+","B-","AB+","AB-"].map(x=>`<option>${x}`).join("")}</select><button>Set blood group</button></form>`);
+  (own?app:view).innerHTML=h;
+}
+const save=job=>once(async()=>{await job();await show(pid);say("Saved ✓")});
+const add=(table,row)=>save(async()=>ok(await db.from(table).insert({...row,patient_id:pid})));
+function med(e){const m=form(e),k=x=>(x.name+"|"+x.dosage).toLowerCase().replace(/\s+/g,"");
+  if(current.some(x=>k(x)==k(m))) return say("That medicine is already in the list");
+  add("meds",{...m,source:role=="doctor"?"Doctor prescribed":"Self-reported"})}
+function visit(e){add("visits",form(e))}
+function alertAdd(e){add("alerts",form(e))}
+function blood(e){const b=form(e).b;save(async()=>ok(await db.rpc("set_blood",{p:pid,b})))}
+function details(e){const d=form(e);save(async()=>ok(await db.from("patients").update(d).eq("id",pid)))}
+async function upload(el){const f=el.files[0];if(!f)return;ok(await db.storage.from("docs").upload(pid+"/"+Date.now()+"-"+f.name.replace(/[^\w.-]/g,"_"),f));show(pid)}
+async function openFile(e){e.preventDefault();location.href=ok(await db.storage.from("docs").createSignedUrl(pid+"/"+e.target.dataset.f,60)).signedUrl}
+async function draft(f){
+  const token=(await db.auth.getSession()).data.session.access_token;
+  const r=await fetch("/api/summary",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({notes:f.notes.value})});
+  if(!r.ok) return alert("AI summary is not available. You can type it yourself.");
+  f.summary.value=(await r.json()).summary;
+}
+start();
+</script>
+</body>
+</html>
