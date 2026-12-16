@@ -19,7 +19,7 @@ button{background:#1D4ED8;color:#fff;font-weight:600;cursor:pointer}
 <main><h1>✚ USHC</h1><div id="app">Loading…</div></main>
 <script>
 // Paste your two values from Supabase. Never paste the secret / service_role key here.
-const URL_="PASTE_PROJECT_URL", KEY="PASTE_PUBLISHABLE_KEY";
+const URL_="https://tlhnwtiptprmtcijrmwa.supabase.co", KEY="sb_publishable__6Tag9QWDy4W11Kr98ZQlw_u1K5bZfb";
 const db=supabase.createClient(URL_,KEY);
 const card=new URLSearchParams(location.search).get("card")||"";
 const E=s=>String(s??"").replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
